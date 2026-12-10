@@ -16,7 +16,7 @@ public class PlayerVoice : MonoBehaviour
     private const int VoiceChannel = 1;
     private const int MaxUnreliableBytes = 1200;
     private const float MaxVoiceDistance = 50;
- 
+
     public float gain = 4f;
 
     private bool _isLocal;
@@ -35,7 +35,7 @@ public class PlayerVoice : MonoBehaviour
     private float _prev, _next;
     private bool _buffering = true;
     private volatile bool _remoteReady;
- 
+
     public void SetOwner(SteamId id)
     {
         if (_ownerId.Value != 0) Plugin.VoiceChat.AllVoices.Remove(_ownerId.Value);
@@ -52,22 +52,18 @@ public class PlayerVoice : MonoBehaviour
     private void Start()
     {
         _isLocal = IsLocalPlayer();
- 
+
         if (_isLocal)
-        {
             SteamNetworking.OnP2PSessionRequest = id => SteamNetworking.AcceptP2PSessionWithUser(id);
-        }
         else
-        {
             StartRemote();
-        }
     }
 
     private void OnDestroy()
     {
         if (_ownerId.Value != 0) Plugin.VoiceChat.AllVoices.Remove(_ownerId.Value);
         if (_isLocal) SteamUser.VoiceRecord = false;
-        if (_clip != null) Destroy(_clip);
+        if (_clip) Destroy(_clip);
     }
 
     private void Update()
@@ -79,10 +75,10 @@ public class PlayerVoice : MonoBehaviour
             record = Input.GetKey(ModConfig.PushToTalkKey.Value);
         else
             record = true;
- 
+
         if (SteamUser.VoiceRecord != record)
             SteamUser.VoiceRecord = record;
- 
+
         SendVoice();
         ReceivePackets();
     }
@@ -90,20 +86,18 @@ public class PlayerVoice : MonoBehaviour
     private void SendVoice()
     {
         if (!SteamUser.HasVoiceData) return;
- 
+
         _sendStream.SetLength(0);
         int length = SteamUser.ReadVoiceData(_sendStream);
         if (length <= 0) return;
- 
+
         byte[] data = _sendStream.GetBuffer();
-        //var mode = length > MaxUnreliableBytes ? P2PSend.Reliable : P2PSend.UnreliableNoDelay;
         var mode = P2PSend.UnreliableNoDelay;
 
         var maxDistanceSqrt = MaxVoiceDistance * MaxVoiceDistance;
         foreach (var voice in Plugin.VoiceChat.AllVoices)
         {
             if(voice.Value == this) continue;
-            //if((voice.Value.transform.position-transform.position).sqrMagnitude > maxDistanceSqrt) continue;
             
             SteamNetworking.SendP2PPacket(voice.Key, data, length, VoiceChannel, mode);
         }
@@ -116,7 +110,7 @@ public class PlayerVoice : MonoBehaviour
         {
             P2Packet? packet = SteamNetworking.ReadP2PPacket(VoiceChannel);
             if (!packet.HasValue) break;
- 
+
             if (Plugin.VoiceChat.AllVoices.TryGetValue(packet.Value.SteamId.Value, out PlayerVoice remote))
                 remote.Receive(packet.Value.Data);
         }
@@ -126,7 +120,6 @@ public class PlayerVoice : MonoBehaviour
     {
         AudioSource source = GetComponent<AudioSource>();
         if (source == null) source = gameObject.AddComponent<AudioSource>();
-        //source.spatialize = true;
         source.spatialBlend = 1f;
         source.volume = 1f;
         source.rolloffMode = AudioRolloffMode.Linear;
@@ -134,7 +127,7 @@ public class PlayerVoice : MonoBehaviour
         source.maxDistance = MaxVoiceDistance;
         source.reverbZoneMix = 0.5f;
         source.priority = 0;
- 
+
         int rate = (int)SteamUser.SampleRate;
         int outputRate = AudioSettings.outputSampleRate;
 
@@ -158,15 +151,15 @@ public class PlayerVoice : MonoBehaviour
         _decompressStream.SetLength(0);
         int bytes = SteamUser.DecompressVoice(compressed, _decompressStream);
         if (bytes <= 0) return;
- 
+
         byte[] pcm = _decompressStream.GetBuffer();
- 
+
         lock (_playback)
         {
             float totalGain = gain * ModConfig.VoiceVolume.Value;
             for (int i = 0; i + 1 < bytes; i += 2)
                 _playback.Enqueue(Mathf.Clamp(BitConverter.ToInt16(pcm, i) / 32768f * totalGain, -1f, 1f));
- 
+
             while (_playback.Count > _maxBufferedSamples)
                 _playback.Dequeue();
         }
@@ -175,13 +168,13 @@ public class PlayerVoice : MonoBehaviour
     private void OnAudioFilterRead(float[] data, int channels)
     {
         if (!_remoteReady) return;
- 
+
         lock (_playback)
         {
             for (var i = 0; i < data.Length; i += channels)
             {
                 var s = 0f;
- 
+
                 if (_buffering)
                 {
                     if (_playback.Count >= _prebufferSamples) _buffering = false;
@@ -200,14 +193,14 @@ public class PlayerVoice : MonoBehaviour
                         _next = _playback.Dequeue();
                         _frac -= 1.0;
                     }
- 
+
                     if (!_buffering)
                     {
                         s = _prev + (_next - _prev) * (float)_frac;
                         _frac += _step;
                     }
                 }
- 
+
                 for (var c = 0; c < channels; c++)
                     data[i + c] *= s;
             }
