@@ -225,6 +225,8 @@ public class ChatBox : MonoBehaviour
         writer = MPWriterPool.GetWriter(MPSteamworks.UserSteamId, MPProtocol.BroadcastId, PacketType.BroadcastMessage);
         writer.Put(true);
         writer.Put(msg);
+        
+        MPSteamworks.Instance.Broadcast(writer);
     }
 
     private void AddMsgToHistory(string msg, Color color)

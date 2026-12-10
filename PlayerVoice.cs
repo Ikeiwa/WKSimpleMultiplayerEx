@@ -2,19 +2,16 @@ using System;
 using Steamworks;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using Steamworks.Data;
 using UnityEngine;
-using UnityEngine.Serialization;
 using WKMPMod.Components;
-using WKMPMod.Core;
+using WKMPMod.Data;
+using WKMPMod.NetWork;
 
 namespace WKSimpleMultiplayerEx;
 
 public class PlayerVoice : MonoBehaviour
 {
-    private const int VoiceChannel = 1;
-    private const int MaxUnreliableBytes = 1200;
     private const float MaxVoiceDistance = 50;
 
     public float gain = 4f;
@@ -38,9 +35,9 @@ public class PlayerVoice : MonoBehaviour
 
     public void SetOwner(SteamId id)
     {
-        if (_ownerId.Value != 0) Plugin.VoiceChat.AllVoices.Remove(_ownerId.Value);
+        if (_ownerId.Value != 0) VoiceChat.AllVoices.Remove(_ownerId.Value);
         _ownerId = id;
-        if (id.Value != 0) Plugin.VoiceChat.AllVoices[id.Value] = this;
+        if (id.Value != 0) VoiceChat.AllVoices[id.Value] = this;
     }
 
     private bool IsLocalPlayer()
@@ -53,15 +50,13 @@ public class PlayerVoice : MonoBehaviour
     {
         _isLocal = IsLocalPlayer();
 
-        if (_isLocal)
-            SteamNetworking.OnP2PSessionRequest = id => SteamNetworking.AcceptP2PSessionWithUser(id);
-        else
+        if (!_isLocal)
             StartRemote();
     }
 
     private void OnDestroy()
     {
-        if (_ownerId.Value != 0) Plugin.VoiceChat.AllVoices.Remove(_ownerId.Value);
+        if (_ownerId.Value != 0) VoiceChat.AllVoices.Remove(_ownerId.Value);
         if (_isLocal) SteamUser.VoiceRecord = false;
         if (_clip) Destroy(_clip);
     }
@@ -80,7 +75,6 @@ public class PlayerVoice : MonoBehaviour
             SteamUser.VoiceRecord = record;
 
         SendVoice();
-        ReceivePackets();
     }
 
     private void SendVoice()
@@ -92,27 +86,18 @@ public class PlayerVoice : MonoBehaviour
         if (length <= 0) return;
 
         byte[] data = _sendStream.GetBuffer();
-        var mode = P2PSend.UnreliableNoDelay;
+        
+        var writer = MPWriterPool.GetWriter(MPSteamworks.UserSteamId, MPProtocol.BroadcastId, (PacketType)66);
+        writer.Put(data, 0, length);
 
-        var maxDistanceSqrt = MaxVoiceDistance * MaxVoiceDistance;
-        foreach (var voice in Plugin.VoiceChat.AllVoices)
+        //var maxDistanceSqrt = MaxVoiceDistance * MaxVoiceDistance;
+        foreach (var voice in VoiceChat.AllVoices)
         {
             if(voice.Value == this) continue;
             
-            SteamNetworking.SendP2PPacket(voice.Key, data, length, VoiceChannel, mode);
-        }
+            //SteamNetworking.SendP2PPacket(voice.Key, data, length, VoiceChannel, mode);
             
-    }
-
-    private void ReceivePackets()
-    {
-        while (SteamNetworking.IsP2PPacketAvailable(VoiceChannel))
-        {
-            P2Packet? packet = SteamNetworking.ReadP2PPacket(VoiceChannel);
-            if (!packet.HasValue) break;
-
-            if (Plugin.VoiceChat.AllVoices.TryGetValue(packet.Value.SteamId.Value, out PlayerVoice remote))
-                remote.Receive(packet.Value.Data);
+            MPSteamworks.Instance.SendToPeer(voice.Key, writer, SendType.Unreliable | SendType.NoDelay | SendType.NoNagle);
         }
     }
 
@@ -146,10 +131,11 @@ public class PlayerVoice : MonoBehaviour
         _remoteReady = true;
     }
 
-    private void Receive(byte[] compressed)
+    public void Receive(byte[] compressed)
     {
         _decompressStream.SetLength(0);
         int bytes = SteamUser.DecompressVoice(compressed, _decompressStream);
+        
         if (bytes <= 0) return;
 
         byte[] pcm = _decompressStream.GetBuffer();

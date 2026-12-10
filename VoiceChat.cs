@@ -3,13 +3,29 @@ using HarmonyLib;
 using Steamworks;
 using UnityEngine;
 using WKMPMod.Components;
+using WKMPMod.Data;
+using WKMPMod.NetWork;
 using WKMPMod.RemotePlayers;
 
 namespace WKSimpleMultiplayerEx;
 
 public class VoiceChat
 {
-    public Dictionary<IDType, PlayerVoice> AllVoices { get; } = new();
+    public static Dictionary<IDType, PlayerVoice> AllVoices { get; } = new();
+
+    public VoiceChat()
+    {
+        ModLogger.Info("Initializing Voice Chat");
+        MPPacketRouter.RegisterRoute((PacketType)66, HandleVoiceData);
+    }
+    
+    private static void HandleVoiceData(IDType senderId, DataReader reader)
+    {
+        var data = reader.GetBytes();
+
+        if(AllVoices.TryGetValue(senderId, out var voice))
+            voice.Receive(data.ToArray());
+    }
     
     [HarmonyPatch(typeof(LocalPlayer), nameof(LocalPlayer.Initialize))]
     private static class LocalPlayer_Initialize_Patch
